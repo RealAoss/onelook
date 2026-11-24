@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onelook"
+dynamic = ["version"]
+description = "Seal a blind test set, record the one run made against it, and check later whether a published number still corresponds to that code and that data."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "onelook contributors" }]
+keywords = ["evaluation", "test set", "reproducibility", "metrics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/RealAoss/onelook"
+Issues = "https://github.com/RealAoss/onelook/issues"
+Changelog = "https://github.com/RealAoss/onelook/blob/main/CHANGELOG.md"
+
+[project.scripts]
+onelook = "onelook.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "onelook.__version__" }
