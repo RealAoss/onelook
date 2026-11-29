@@ -90,12 +90,34 @@ def _run_summary(run: dict) -> dict:
     return {
         "run": run["run"],
         "label": run["label"],
+        "status": run.get("status", "completed"),
         "time": run["time"],
         "exit_code": run["exit_code"],
         "engine_fingerprint": run["engine_fingerprint"],
         "engine_changed_since_blind": run["engine_changed_since_blind"],
         "metrics": run.get("metrics"),
     }
+
+
+def _config_changed(run: dict, blind: dict) -> bool:
+    """Did this run use a different engine configuration from the blind run?"""
+    if "engine_config_changed_since_blind" in run:
+        return bool(run["engine_config_changed_since_blind"])
+    return run.get("engine_config") != blind.get("engine_config")
+
+
+def _engine_changed(run: dict, blind: dict) -> bool:
+    """Did this run measure different engine code from the blind run?
+
+    Fingerprints taken with different configurations are not comparable, so
+    a run whose configuration differs is judged by its fingerprint under the
+    blind run's configuration, as recorded when it ran.
+    """
+    if run.get("engine_config_changed_since_blind"):
+        measured = run.get("engine_fingerprint_with_blind_config")
+    else:
+        measured = run["engine_fingerprint"]
+    return measured != blind["engine_fingerprint"]
 
 
 def set_report(ledger: Ledger, name: str, status: SetStatus | None = None) -> dict:
@@ -124,8 +146,9 @@ def set_report(ledger: Ledger, name: str, status: SetStatus | None = None) -> di
         "engine_fingerprint_now": status.engine_now,
         "engine_error": status.engine_error,
         "engine_matches_blind_run": status.engine_matches,
-        "runs_with_changed_engine": [
-            r["run"] for r in runs if r["engine_fingerprint"] != blind["engine_fingerprint"]
+        "runs_with_changed_engine": [r["run"] for r in runs[1:] if _engine_changed(r, blind)],
+        "runs_with_changed_engine_config": [
+            r["run"] for r in runs[1:] if _config_changed(r, blind)
         ],
         "earlier_versions": [
             {
@@ -189,7 +212,9 @@ def _paragraph(facts: dict, runs: list[dict]) -> str:
         parts.append(
             f"It has been run {_times(len(runs))}; only run 1, on {_date(blind['time'])}, is blind."
         )
-    if blind["exit_code"] != 0:
+    if blind.get("status") == "interrupted":
+        parts.append("The blind run was interrupted before the command finished.")
+    elif blind["exit_code"] != 0:
         parts.append(f"The blind run exited with code {blind['exit_code']}.")
     if blind_numbers:
         parts.append(f"Blind-run numbers: {blind_numbers}.")
@@ -229,6 +254,21 @@ def _paragraph(facts: dict, runs: list[dict]) -> str:
             f"{'run' if len(changed) == 1 else 'runs'} {_ranges(changed)} measured "
             "different code."
         )
+    reconfigured = facts["runs_with_changed_engine_config"]
+    if reconfigured:
+        same = [r for r in reconfigured if r not in changed]
+        sentence = (
+            "The engine configuration (which files count as the engine) was edited "
+            f"after the blind run: {'run' if len(reconfigured) == 1 else 'runs'} "
+            f"{_ranges(reconfigured)} used a different configuration"
+        )
+        if same:
+            sentence += (
+                f"; compared with the blind run's configuration, "
+                f"{'run' if len(same) == 1 else 'runs'} {_ranges(same)} measured the "
+                "same engine files as the blind run"
+            )
+        parts.append(sentence + ".")
     parts.append(CAVEAT)
     return " ".join(parts)
 

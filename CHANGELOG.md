@@ -9,6 +9,33 @@ part of the public interface: a change to it would invalidate existing
 ledgers and would come with a new header line and a new ledger format
 number.
 
+## 0.1.1 - 2026-11-29
+
+### Fixed
+
+- An interrupted run (Ctrl-C after the command had started) was not
+  recorded, and the next run was labelled `blind`, although the README says
+  a run is recorded whatever the command's exit status. The command is now
+  stopped and the run recorded with `"status": "interrupted"`, keeping its
+  number and label; the exception is raised again and `onelook run` exits
+  with 130. Every run record now has a `status` (`completed` or
+  `interrupted`), and the ledger is flushed to disk before it is renamed
+  into place.
+- On Windows, a `.bat` or `.cmd` command was run through `cmd.exe` even
+  without `--shell`, so arguments such as `x&echo` were interpreted by
+  `cmd.exe`. Such a command is now refused unless `--shell` is given, and
+  the README says so.
+- After a change to the engine configuration alone (for example
+  `fingerprint --save` with a different ignore list), the next run was
+  reported as "engine changed" while the same report said the engine files
+  matched. A run whose configuration differs from the blind run's is now
+  compared using its code fingerprinted with the blind run's configuration
+  (recorded as `engine_fingerprint_with_blind_config`), and the
+  configuration change is recorded (`engine_config_changed_since_blind`)
+  and reported in a separate sentence.
+
+Tested on Windows with Python 3.14 only.
+
 ## [0.1.0] - 2026-11-24
 
 First release.

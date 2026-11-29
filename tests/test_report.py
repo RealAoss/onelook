@@ -5,7 +5,16 @@ import unittest
 
 from _support import BLIND_CSV, ProjectCase
 
-from onelook import Ledger, OnelookError, record_run, render_markdown, report, seal, verify
+from onelook import (
+    Ledger,
+    OnelookError,
+    check_ledger,
+    record_run,
+    render_markdown,
+    report,
+    seal,
+    verify,
+)
 from onelook.reporting import (
     CAVEAT,
     extract_blocks,
@@ -101,6 +110,57 @@ class WordingTests(ReportCase):
         self.assertNotIn("once", text)
         self.assertNotIn("that run is the blind run", text)
         self.assertIn("the engine files in this checkout match it", text)
+
+    def test_engine_configuration_change_alone_is_not_an_engine_change(self):
+        self.write("engine/notes.txt", "scratch notes\n")
+        self.run_once(T1)
+        # Only the configuration changes: notes.txt is now ignored. No code changes.
+        self.ledger.set_engine(["engine"], ignore=["*.txt"])
+        self.ledger.save()
+        second = self.run_once(T2)
+        self.assertFalse(second["engine_changed_since_blind"])
+        self.assertTrue(second["engine_config_changed_since_blind"])
+        self.assertEqual(second["engine_fingerprint_with_blind_config"],
+                         self.ledger.runs[0]["engine_fingerprint"])
+        facts = self.facts()
+        text = facts["text"]
+        self.assertIn("the engine files in this checkout match it", text)
+        self.assertNotIn("The engine was changed after the blind run", text)
+        self.assertNotIn("different code", text)
+        self.assertEqual(facts["runs_with_changed_engine"], [])
+        self.assertEqual(facts["runs_with_changed_engine_config"], [2])
+        self.assertIn(
+            "The engine configuration (which files count as the engine) was edited after "
+            "the blind run: run 2 used a different configuration; compared with the blind "
+            "run's configuration, run 2 measured the same engine files as the blind run.",
+            text,
+        )
+        self.assertTrue(facts["holds"])
+        self.assertEqual(check_ledger(self.ledger), [])
+        # A real code change after a configuration change is still caught.
+        self.write("engine/matcher.py", BETTER_MATCHER)
+        third = self.run_once(T3)
+        self.assertTrue(third["engine_changed_since_blind"])
+        facts = self.facts()
+        self.assertEqual(facts["runs_with_changed_engine"], [3])
+        self.assertIn("run 3 measured different code", facts["text"])
+        self.assertIn("runs 2-3 used a different configuration", facts["text"])
+        self.assertIn("run 2 measured the same engine files", facts["text"])
+
+    def test_interrupted_blind_run_is_reported(self):
+        def interrupt(_chunk):
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            record_run(self.ledger, "blind",
+                       [sys.executable, "-c", "print('partial', flush=True)"],
+                       cwd=self.root, now=T1, echo=interrupt)
+        self.run_once(T2)
+        facts = self.facts()
+        self.assertIn("The blind run was interrupted before the command finished.",
+                      facts["text"])
+        self.assertEqual(facts["blind_run"]["status"], "interrupted")
+        self.assertEqual(facts["repeat_runs"][0]["status"], "completed")
 
     def test_repeat_runs_after_engine_change(self):
         self.run_once(T1)

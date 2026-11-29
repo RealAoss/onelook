@@ -92,7 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--shell",
         action="store_true",
-        help="join COMMAND with spaces and give it to the system shell",
+        help="join COMMAND with spaces and give it to the system shell "
+        "(on Windows, required for .bat and .cmd files)",
     )
     p.add_argument(
         "--tail",
@@ -203,15 +204,31 @@ def _run(args, command) -> int:
     if not command:
         raise OnelookError("give the evaluation command after '--', as in: onelook run NAME -- python evaluate.py")
     ledger = Ledger.load(args.ledger)
-    result = record_run(
-        ledger,
-        args.name,
-        command,
-        shell=args.shell,
-        metrics_file=args.metrics,
-        tail_lines=args.tail,
-        echo=_echo,
-    )
+    recorded_before = len(ledger.runs)
+    try:
+        result = record_run(
+            ledger,
+            args.name,
+            command,
+            shell=args.shell,
+            metrics_file=args.metrics,
+            tail_lines=args.tail,
+            echo=_echo,
+        )
+    except KeyboardInterrupt:
+        sys.stdout.flush()
+        if len(ledger.runs) > recorded_before:
+            record = ledger.runs[-1]
+            print(
+                f"\nonelook: interrupted; recorded run {record['run']} of set "
+                f"{args.name!r} (version {record['set_version']}) as "
+                f"{'the blind run' if record['label'] == BLIND else 'a repeat'}, "
+                "status interrupted",
+                file=sys.stderr,
+            )
+        else:
+            print("\nonelook: interrupted; nothing recorded", file=sys.stderr)
+        return 130
     record = result.record
     if result.output and not result.output.endswith(b"\n"):
         print()
@@ -225,6 +242,12 @@ def _run(args, command) -> int:
         )
     if record["engine_changed_since_blind"]:
         print("onelook: the engine has changed since the blind run")
+    if record.get("engine_config_changed_since_blind"):
+        print(
+            "onelook: the engine configuration differs from the blind run's; "
+            "compared with the blind run's configuration, the engine files are "
+            + ("different" if record["engine_changed_since_blind"] else "the same")
+        )
     print(f"onelook: engine {record['engine_fingerprint']}, exit code {record['exit_code']}")
     failed = False
     if "metrics_error" in record:
@@ -263,7 +286,9 @@ def _status(args, _command) -> int:
                 f"{len(item.runs)} runs (1 blind, {item.repeats} repeat)"
             )
             parts.append(runs)
-            if item.blind_run["exit_code"] != 0:
+            if item.blind_run.get("status") == "interrupted":
+                parts.append("blind run was interrupted")
+            elif item.blind_run["exit_code"] != 0:
                 parts.append(f"blind run exited with code {item.blind_run['exit_code']}")
             if item.engine_matches:
                 parts.append("engine matches the blind run")

@@ -251,6 +251,11 @@ evaluation writes.
 3. Runs `COMMAND` in the current directory, without a shell, and captures
    standard output and error together while passing them through.
    `--shell` joins the words with spaces and hands them to the system shell.
+   On Windows, a `.bat` or `.cmd` file is always run by `cmd.exe`, which
+   would interpret characters such as `&`, `|` and `>` in the arguments, so
+   onelook refuses to run one without `--shell`; pass `--shell` only if you
+   accept that `cmd.exe` interprets the command line, and quote the
+   arguments yourself.
 4. Reads `--metrics FILE` if given: a JSON object the command wrote.
 5. Appends a run record: time, run number, label, set hash, engine
    fingerprint and configuration, command, exit code, duration, metrics, a
@@ -259,12 +264,20 @@ evaluation writes.
    not public).
 
 Run 1 against a sealed set is labelled `blind`. Every later run against the
-same set is labelled `repeat`. If the engine fingerprint of a later run
-differs from that of run 1, the record says so. Records are appended and
-never rewritten or removed.
+same set is labelled `repeat`. If a later run measured different engine
+files from run 1, the record says so. When the engine configuration was
+edited after run 1 (for example a different ignore list), the two
+fingerprints are not comparable, so the code of the later run is
+fingerprinted again with run 1's configuration and that is compared; the
+record and the report state the configuration change separately. Records
+are appended and never rewritten or removed.
 
 A run is recorded whatever the command's exit status, because a command
-that crashed halfway may still have shown you results. If you want to check
+that crashed halfway may still have shown you results. That includes a run
+you interrupt (Ctrl-C) once the command has started: the command is
+stopped, the run is recorded with status `interrupted` and keeps its number
+and label (an interrupted run 1 is the blind run), and `onelook run` exits
+with 130. If you want to check
 that the script starts at all, try it on the dev set first. `onelook run`
 exits with the command's status, or with 1 if the command succeeded but the
 metrics file was missing or not a JSON object. If the metrics file exists
@@ -317,7 +330,8 @@ failure.
 | --- | --- |
 | 0 | done, and everything that was checked holds |
 | 1 | a check does not hold (`status`, `verify`), or metrics could not be read (`run`) |
-| 2 | usage error, or onelook refused: no ledger, unknown set, changed sealed set, re-seal without `--new-version` |
+| 2 | usage error, or onelook refused: no ledger, unknown set, changed sealed set, re-seal without `--new-version`, a Windows `.bat`/`.cmd` command without `--shell` |
+| 130 | `onelook run` was interrupted; the run was recorded as interrupted |
 | other | from `onelook run`: the exit status of your command |
 
 ## Exactly what is hashed
@@ -383,6 +397,8 @@ reports.
 | engine unchanged | "The engine fingerprint at the blind run was `...`; the engine files in this checkout match it." |
 | engine changed since | "...; the engine files in this checkout have a different fingerprint (`...`), so the blind-run numbers describe earlier code, not this checkout." |
 | a repeat measured changed code | "The engine was changed after the blind run: runs 2-3 measured different code." |
+| only the engine configuration changed | "The engine configuration (which files count as the engine) was edited after the blind run: run 2 used a different configuration; compared with the blind run's configuration, run 2 measured the same engine files as the blind run." |
+| blind run interrupted | "The blind run was interrupted before the command finished." |
 | sealed files changed | "The sealed files have changed since sealing (changed: ...), so the recorded numbers do not describe the files in this checkout." |
 | set was re-sealed | "Version 1 of this set was sealed DATE and run twice before it was replaced." |
 

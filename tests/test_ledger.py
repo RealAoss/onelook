@@ -310,6 +310,49 @@ class RunTests(LedgerCase):
         self.assertEqual(record["exit_code"], 0)
         self.assertEqual(record["output_tail"], ["hello"])
 
+    def test_interrupted_run_is_recorded_and_consumes_the_blind_label(self):
+        self.prepare()
+
+        def interrupt(_chunk):
+            raise KeyboardInterrupt  # as if Ctrl-C was pressed once output appeared
+
+        code = "import time; print('precision 0.91', flush=True); time.sleep(30)"
+        with self.assertRaises(KeyboardInterrupt):
+            record_run(self.ledger, "blind", [sys.executable, "-c", code],
+                       cwd=self.root, now=T1, echo=interrupt)
+        runs = self.reload().runs
+        self.assertEqual(len(runs), 1)
+        first = runs[0]
+        self.assertEqual((first["run"], first["label"], first["status"]),
+                         (1, "blind", "interrupted"))
+        self.assertEqual(first["interrupted_by"], "KeyboardInterrupt")
+        self.assertEqual(first["output_tail"], ["precision 0.91"])
+        self.assertLess(first["duration_seconds"], 25)   # the command was stopped
+        self.assertFalse(os.path.exists(self.ledger.path + ".tmp"))
+        second = self.run_once(T2)
+        self.assertEqual((second["run"], second["label"], second["status"]),
+                         (2, "repeat", "completed"))
+        self.assertEqual(check_ledger(self.reload()), [])
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe runs .bat files only on Windows")
+    def test_batch_file_is_refused_without_shell_on_windows(self):
+        self.prepare()
+        self.write("ev.bat", "@echo off\r\necho ARG1=%1\r\n")
+        marker = self.path("marker.txt")
+        argument = "x&echo.marker>marker.txt"
+        for program in ("ev.bat", "EV.CMD", "ev.bat. "):
+            with self.assertRaises(OnelookError) as caught:
+                record_run(self.ledger, "blind", [program, argument],
+                           cwd=self.root, now=T1)
+            self.assertIn("--shell", str(caught.exception))
+        self.assertFalse(os.path.exists(marker), "an argument was run by cmd.exe")
+        self.assertEqual(self.reload().runs, [])
+        # With --shell the user has accepted cmd.exe; a plain argument works.
+        record = record_run(self.ledger, "blind", [".\\ev.bat", "plain"], shell=True,
+                            cwd=self.root, now=T1).record
+        self.assertEqual(record["output_tail"], ["ARG1=plain"])
+        self.assertFalse(os.path.exists(marker))
+
     def test_no_shell_by_default(self):
         self.prepare()
         # Without a shell, "echo hello && exit 7" is not a program name.

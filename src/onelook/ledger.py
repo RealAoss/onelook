@@ -97,11 +97,18 @@ class Ledger:
         return ledger
 
     def save(self) -> None:
-        """Write the ledger as indented UTF-8 JSON with LF line endings."""
+        """Write the ledger as indented UTF-8 JSON with LF line endings.
+
+        The write is atomic: the text goes to a temporary file that is
+        flushed to disk and then renamed over the ledger, so an interruption
+        leaves either the old ledger or the new one, never half of one.
+        """
         text = json.dumps(self.data, indent=2, ensure_ascii=False) + "\n"
         temporary = self.path + ".tmp"
         with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(temporary, self.path)
 
     # -- locations ---------------------------------------------------------
@@ -416,12 +423,63 @@ class RunResult:
     output: bytes
 
 
+COMPLETED = "completed"
+INTERRUPTED = "interrupted"
+_BATCH_EXTENSIONS = (".bat", ".cmd")
+
+
 def _file_state(path: str) -> tuple[int, int] | None:
     try:
         info = os.stat(path)
     except OSError:
         return None
     return info.st_mtime_ns, info.st_size
+
+
+def is_batch_file(program: str) -> bool:
+    """True if Windows would run ``program`` through cmd.exe: a ``.bat`` or
+    ``.cmd`` file (Windows ignores trailing dots and spaces in a name)."""
+    return program.rstrip(". ").lower().endswith(_BATCH_EXTENSIONS)
+
+
+def _stop(process: subprocess.Popen) -> None:
+    """End a child process that is still running, and reap it."""
+    try:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        if process.stdout is not None:
+            process.stdout.close()
+    except OSError:
+        pass
+
+
+def _engine_comparison(
+    ledger: Ledger, previous: list, config: dict | None, engine: Fingerprint
+) -> tuple[bool, bool, str | None]:
+    """(engine changed since blind, configuration changed since blind,
+    fingerprint of this code under the blind run's configuration).
+
+    Fingerprints made with different configurations are not comparable, so
+    when the configuration has changed since the blind run, the code being
+    measured now is fingerprinted again with the blind run's configuration
+    and that is what is compared.
+    """
+    if not previous:
+        return False, False, engine.hash
+    blind = previous[0]
+    blind_config = blind.get("engine_config")
+    current = json.loads(json.dumps(config))
+    if blind_config is None or blind_config == current:
+        return blind.get("engine_fingerprint") != engine.hash, False, engine.hash
+    try:
+        comparable = fingerprint_config(ledger, blind_config).hash
+    except OnelookError:
+        comparable = None
+    return blind.get("engine_fingerprint") != comparable, True, comparable
 
 
 def record_run(
@@ -444,7 +502,15 @@ def record_run(
     output and error are captured together and passed to ``echo`` as they
     arrive. Whatever the exit code, a run record is appended and the ledger
     saved: run 1 of a set version is labelled ``blind``, every later run
-    ``repeat``.
+    ``repeat``. If the run is interrupted once the command has started (for
+    example by Ctrl-C, a ``KeyboardInterrupt``), the command is stopped, the
+    run is recorded with status ``interrupted`` (it still takes its number
+    and label) and the exception is raised again.
+
+    On Windows, a ``.bat`` or ``.cmd`` program is always run by cmd.exe,
+    which interprets ``&``, ``|``, ``>`` and other characters in the
+    arguments even without ``shell``; such a program is refused unless
+    ``shell`` is set.
 
     ``metrics_file`` (relative to ``cwd``) is read after the command ends
     and must hold a JSON object.
@@ -452,6 +518,14 @@ def record_run(
     command = [os.fspath(c) for c in command]
     if not command:
         raise OnelookError("no command given")
+    if not shell and os.name == "nt" and is_batch_file(command[0]):
+        raise OnelookError(
+            f"refusing to run {command[0]!r} without --shell: on Windows a .bat or "
+            ".cmd file is always run by cmd.exe, which interprets characters such "
+            "as & | < > ^ % in its arguments, so the arguments would not be passed "
+            "as given. Pass --shell only if you accept that the command line is "
+            "interpreted by cmd.exe (quote the arguments yourself); nothing recorded"
+        )
     sealed = ledger.version(name)
     check = check_set(ledger, name)
     if not check.intact:
@@ -463,6 +537,9 @@ def record_run(
     engine = fingerprint_config(ledger, config)
     previous = ledger.runs_for(name, sealed["version"])
     number = len(previous) + 1
+    engine_changed, config_changed, comparable = _engine_comparison(
+        ledger, previous, config, engine
+    )
 
     working = os.fspath(cwd) if cwd is not None else os.getcwd()
     metrics_path = None
@@ -486,13 +563,19 @@ def record_run(
             f"cannot start {command[0]!r}: {exc.strerror or exc}; nothing recorded"
         ) from exc
     chunks = []
+    interruption: BaseException | None = None
     assert process.stdout is not None
-    for chunk in iter(lambda: process.stdout.read1(65536), b""):
-        chunks.append(chunk)
-        if echo is not None:
-            echo(chunk)
-    process.stdout.close()
-    exit_code = process.wait()
+    try:
+        for chunk in iter(lambda: process.stdout.read1(65536), b""):
+            chunks.append(chunk)
+            if echo is not None:
+                echo(chunk)
+        process.stdout.close()
+        exit_code = process.wait()
+    except BaseException as exc:  # KeyboardInterrupt above all
+        interruption = exc
+        _stop(process)
+        exit_code = process.returncode
     duration = time.monotonic() - started
     output = b"".join(chunks)
     lines = output.decode("utf-8", "replace").splitlines()
@@ -502,13 +585,14 @@ def record_run(
         "set_version": sealed["version"],
         "run": number,
         "label": BLIND if number == 1 else REPEAT,
+        "status": COMPLETED if interruption is None else INTERRUPTED,
         "time": started_at,
         "set_hash": sealed["set_hash"],
         "engine_fingerprint": engine.hash,
         "engine_files": len(engine.files),
         "engine_config": json.loads(json.dumps(config)),
-        "engine_changed_since_blind": bool(previous)
-        and previous[0].get("engine_fingerprint") != engine.hash,
+        "engine_changed_since_blind": engine_changed,
+        "engine_config_changed_since_blind": config_changed,
         "command": command,
         "shell": shell,
         "exit_code": exit_code,
@@ -518,6 +602,15 @@ def record_run(
         "output_lines": len(lines),
         "output_tail": lines[-tail_lines:] if tail_lines > 0 else [],
     }
+    if config_changed:
+        # The fingerprint of the measured code under the blind run's
+        # configuration; this is what engine_changed_since_blind compares.
+        record["engine_fingerprint_with_blind_config"] = comparable
+    if interruption is not None:
+        record["interrupted_by"] = type(interruption).__name__
+        ledger.runs.append(record)
+        ledger.save()
+        raise interruption
     if metrics_path is not None:
         record["metrics_file"] = os.fspath(metrics_file).replace("\\", "/")
         try:
@@ -674,7 +767,12 @@ def check_ledger(ledger: Ledger) -> list[str]:
                 problems.append(f"{where}: labelled {run['label']!r}, expected {expected!r}")
             if run["set_hash"] != sealed[key]:
                 problems.append(f"{where}: its set hash is not the sealed set hash")
-            changed = bool(earlier) and earlier[0]["engine_fingerprint"] != run["engine_fingerprint"]
+            measured = (
+                run.get("engine_fingerprint_with_blind_config")
+                if run.get("engine_config_changed_since_blind")
+                else run["engine_fingerprint"]
+            )
+            changed = bool(earlier) and earlier[0]["engine_fingerprint"] != measured
             if run["engine_changed_since_blind"] != changed:
                 problems.append(
                     f"{where}: 'engine_changed_since_blind' contradicts the fingerprints"
