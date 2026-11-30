@@ -19,6 +19,11 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
     "Topic :: Software Development :: Testing",
 ]
@@ -26,6 +31,7 @@ dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/RealAoss/onelook"
+Source = "https://github.com/RealAoss/onelook"
 Issues = "https://github.com/RealAoss/onelook/issues"
 Changelog = "https://github.com/RealAoss/onelook/blob/main/CHANGELOG.md"
 

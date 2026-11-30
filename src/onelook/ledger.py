@@ -548,6 +548,12 @@ def record_run(
         metrics_path = os.path.join(working, os.fspath(metrics_file))
         before = _file_state(metrics_path)
 
+    # The output is read through a pipe and stored as UTF-8. Without this a
+    # Python script on Windows writes to the pipe in the ANSI code page and
+    # crashes on the first Arabic or CJK character, using up the blind run.
+    env = dict(os.environ)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+
     started_at = now or utc_now()
     started = time.monotonic()
     try:
@@ -555,6 +561,7 @@ def record_run(
             " ".join(command) if shell else command,
             shell=shell,
             cwd=working,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )

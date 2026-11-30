@@ -201,6 +201,21 @@ class RunCliTests(CliCase):
 
 
 class OtherCliTests(CliCase):
+    def test_redirected_output_is_utf8_without_help_from_the_environment(self):
+        # Without PYTHONIOENCODING a redirected stream on Windows uses the
+        # ANSI code page; `onelook report > report.md` crashed on Arabic.
+        import subprocess
+        from _support import child_env
+        env = child_env()
+        env.pop("PYTHONIOENCODING", None)
+        env.pop("PYTHONUTF8", None)
+        note = "كتبه زميل"
+        for args in (("seal", "blind", "blind.csv", "--note", note), ("report",)):
+            result = subprocess.run([sys.executable, "-m", "onelook", *args], cwd=self.root,
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(note, result.stdout.decode("utf-8"))
+
     def test_commands_need_a_ledger(self):
         for command in ("status", "report", "verify", "fingerprint"):
             with self.subTest(command):

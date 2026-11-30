@@ -341,6 +341,13 @@ def _verify(args, _command) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Reports and file names may hold any script; a redirected stream on
+    # Windows would otherwise use the ANSI code page and fail on them.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
     argv = list(sys.argv[1:] if argv is None else argv)
     command = None
     if "--" in argv:

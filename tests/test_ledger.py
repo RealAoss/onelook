@@ -267,6 +267,16 @@ class RunTests(LedgerCase):
         self.assertIsNone(record["metrics"])
         self.assertEqual(self.run_once(T2)["label"], "repeat")
 
+    def test_script_printing_non_ansi_text_does_not_crash(self):
+        # On Windows a piped Python child used the ANSI code page and died on
+        # the first Arabic character, which used up the blind run.
+        self.prepare()
+        code = "print('miss: \\u0634\\u0631\\u0643\\u0629 caf\\u00e9')"
+        record = record_run(self.ledger, "blind", [sys.executable, "-c", code],
+                            cwd=self.root, now=T1).record
+        self.assertEqual(record["exit_code"], 0)
+        self.assertEqual(record["output_tail"], ["miss: شركة café"])
+
     def test_missing_or_invalid_metrics_file(self):
         self.prepare()
         record = self.run_once(T1, metrics_file="absent.json")

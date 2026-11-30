@@ -9,6 +9,20 @@ part of the public interface: a change to it would invalidate existing
 ledgers and would come with a new header line and a new ledger format
 number.
 
+## 0.1.3 - 2026-11-30
+
+Bug fixes for Windows.
+
+- `onelook run` sets `PYTHONIOENCODING=utf-8` for the evaluation command
+  (unless you set it yourself). A Python script on Windows that printed
+  Arabic, CJK or other text outside the ANSI code page crashed when its output
+  went through onelook's pipe, and that crash was recorded as the blind run.
+- The CLI writes UTF-8 when its output is redirected (`onelook report >
+  report.md`). It crashed with UnicodeEncodeError on a non-ASCII note or file
+  name, and the exit code 1 looked like a failed check.
+- Package metadata lists the supported Python versions; CI tests Python 3.10
+  to 3.14.
+
 ## 0.1.2 - 2026-11-30
 
 Published on PyPI: `pip install onelook`. No code changes; this release adds the
