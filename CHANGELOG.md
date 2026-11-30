@@ -9,6 +9,11 @@ part of the public interface: a change to it would invalidate existing
 ledgers and would come with a new header line and a new ledger format
 number.
 
+## 0.1.2 - 2026-11-30
+
+Published on PyPI: `pip install onelook`. No code changes; this release adds the
+workflow that builds the package and uploads it from GitHub releases.
+
 ## 0.1.1 - 2026-11-29
 
 ### Fixed

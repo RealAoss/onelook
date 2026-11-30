@@ -16,7 +16,7 @@ The library mirrors the command line::
 Scoring helpers are in :mod:`onelook.metrics`.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 from ._errors import OnelookError
 from .hashing import DEFAULT_IGNORE, Fingerprint, combine, expand, fingerprint, hash_file
