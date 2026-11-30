@@ -8,7 +8,7 @@ still corresponds to that code and that data.
 Python 3.10 or later, standard library only.
 
 ```
-pip install git+https://github.com/RealAoss/onelook
+pip install onelook
 ```
 
 ## The problem

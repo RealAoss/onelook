@@ -140,7 +140,7 @@ class ReadmeFactsTests(unittest.TestCase):
         self.text = read_readme()
 
     def test_install_line(self):
-        self.assertIn("pip install git+https://github.com/RealAoss/onelook", self.text)
+        self.assertIn("pip install onelook", self.text)
 
     def test_every_command_and_option_is_documented(self):
         parser = build_parser()
